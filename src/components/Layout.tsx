@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { useUserData } from "@/hooks/useUserData";
 import { useNavigate } from "react-router-dom";
+import { isEmbeddedInApp } from "@/lib/nativeShell";
 
 interface LayoutProps {
   children: ReactNode;
@@ -19,6 +20,15 @@ export function Layout({ children }: LayoutProps) {
   const initials = profile?.name
     ? profile.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()
     : "WF";
+
+  // Inside the mobile app the native shell provides navigation and the header.
+  if (isEmbeddedInApp) {
+    return (
+      <main id="main-content" tabIndex={-1} className="min-h-screen p-3 sm:p-4 bg-[#f7fbfa] overflow-x-hidden pb-8">
+        {children}
+      </main>
+    );
+  }
 
   return (
     <SidebarProvider defaultOpen={true}>

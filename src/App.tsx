@@ -17,6 +17,7 @@ import { PaymentReturnHandler } from "./components/PaymentReturnHandler";
 import { trackPageView } from "./lib/analytics";
 import { AppStatusBanner } from "./components/AppStatusBanner";
 import { InstallPrompt } from "./components/InstallPrompt";
+import { isEmbeddedInApp } from "./lib/nativeShell";
 
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
@@ -86,7 +87,7 @@ const App = () => (
             <Sonner />
             <BrowserRouter>
               <AppStatusBanner />
-              <InstallPrompt />
+              {!isEmbeddedInApp && <InstallPrompt />}
               <ScrollToTop />
               <PageViewTracker />
               <PaymentReturnHandler />
@@ -132,7 +133,7 @@ const App = () => (
                     <Route path="*"                        element={<NotFound />} />
                 </Routes>
               </Suspense>
-              <FloatingAIChat />
+              {!isEmbeddedInApp && <FloatingAIChat />}
             </BrowserRouter>
           </TooltipProvider>
           </UserDataProvider>

@@ -32,6 +32,8 @@ export const ScanFoodButton = ({
     void foodScanService.hydrateHealthProfile();
     const open = () => setShowScanner(true);
     window.addEventListener("wefit:open-scanner", open);
+    // ?scan=1 opens the scanner straight away (the mobile app's "Scan a plate").
+    if (new URLSearchParams(window.location.search).get("scan") === "1") open();
     return () => window.removeEventListener("wefit:open-scanner", open);
   }, []);
 

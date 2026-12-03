@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dumbbell, User, Utensils, ShoppingBag, Users, Loader2, Sparkles, ArrowRight } from "lucide-react";
@@ -26,12 +26,19 @@ function matchQuery<T extends { name: string; location?: string }>(items: T[], q
   return items.filter((i) => i.name.toLowerCase().includes(q) || (i.location ?? "").toLowerCase().includes(q));
 }
 
+const CATEGORIES: CategoryType[] = ["all", "gyms", "trainers", "nutritionists", "stores", "events", "spots", "influencers"];
+
 export function ExploreDirectory({ searchQuery }: { searchQuery: string }) {
   const { toast } = useToast();
   const navigate = useNavigate();
   const [dir, setDir] = useState<Directory | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeCategory, setActiveCategory] = useState<CategoryType>("all");
+  const [params] = useSearchParams();
+  // ?type=gyms|trainers|stores|… opens the directory on one category (used by the mobile app).
+  const [activeCategory, setActiveCategory] = useState<CategoryType>(() => {
+    const requested = params.get("type");
+    return CATEGORIES.includes(requested as CategoryType) ? (requested as CategoryType) : "all";
+  });
   const [gym, setGym] = useState<ExploreGym | null>(null);
   const [trainer, setTrainer] = useState<ExploreTrainer | null>(null);
 

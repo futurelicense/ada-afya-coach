@@ -1,0 +1,33 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://njwbvbbsbowtfevsocnn.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qd2J2YmJzYm93dGZldnNvY25uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODczMDM0MDEsImV4cCI6MjEwMjg3OTQwMX0.im7hpiCmBkyEpE2nNBnEzrU81qDFm5oYQROWacorJD0",
+        "EXPO_PUBLIC_WEB_URL": "https://wecoach.vercel.app"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://njwbvbbsbowtfevsocnn.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5qd2J2YmJzYm93dGZldnNvY25uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODczMDM0MDEsImV4cCI6MjEwMjg3OTQwMX0.im7hpiCmBkyEpE2nNBnEzrU81qDFm5oYQROWacorJD0",
+        "EXPO_PUBLIC_WEB_URL": "https://wecoach.vercel.app"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

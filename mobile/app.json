@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "WeFit",
+    "slug": "wefit",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#f8fffb",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ng.wefit.app"
+    },
+    "android": {
+      "package": "ng.wefit.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#1b9e6f",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#f8fffb"
+        }
+      ],
+      "expo-image",
+      "expo-font"
+    ],
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "9a4cfcfd-7a62-4395-bd11-e813d39303c0"
+      }
+    },
+    "owner": "r0r0xx1",
+    "scheme": "wefit"
+  }
+}
