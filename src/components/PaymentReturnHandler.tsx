@@ -24,6 +24,15 @@ export function PaymentReturnHandler() {
 
     paystackService.verifyPayment(reference).then((result) => {
       const kind = result.kind ?? "subscription";
+      if (result.refunded) {
+        // Sold out or slot taken before the payment landed; the charge is refunded.
+        toast({
+          variant: "destructive",
+          title: "Payment refunded",
+          description: result.message ?? "We could not complete this purchase, so your payment is being refunded.",
+        });
+        return;
+      }
       if (kind === "subscription" && result.plan) {
         track.paymentCompleted(result.plan);
         toast({

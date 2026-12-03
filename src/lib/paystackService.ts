@@ -10,7 +10,49 @@ async function authHeaders(): Promise<Record<string, string>> {
   }
 }
 
+export interface ActiveSubscription {
+  id: string
+  plan: 'free' | 'pro' | 'elite'
+  status: string
+  starts_at: string | null
+  ends_at: string | null
+  amount_naira: number | null
+  cancel_at_period_end?: boolean
+}
+
+export interface OwedRefund {
+  kind: string
+  id: string
+  reference: string
+  amount_naira: number
+  requested_at: string
+}
+
+export interface RefundRun {
+  owed: OwedRefund[]
+  refunded: number
+  failed: { reference: string; error: string }[]
+}
+
 export const paystackService = {
+  /**
+   * Admin only. Lists refunds that are owed but not yet sent (`dryRun`), or
+   * sends them and returns whatever is still outstanding.
+   */
+  async processRefunds(dryRun: boolean): Promise<RefundRun> {
+    const headers = await authHeaders()
+
+    const res = await fetch(`${FUNCTIONS_URL}/process-refunds`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ dryRun }),
+    })
+
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error ?? 'Could not process refunds')
+    return { owed: data.owed ?? [], refunded: data.refunded ?? 0, failed: data.failed ?? [] }
+  },
+
   /**
    * Initialise a Paystack transaction and redirect the browser to the payment page.
    * Returns to /dashboard?payment=success after the user pays.
@@ -38,7 +80,7 @@ export const paystackService = {
   /**
    * Verify a payment after the user returns from Paystack.
    */
-  async verifyPayment(reference: string): Promise<{ plan?: string; kind?: string }> {
+  async verifyPayment(reference: string): Promise<{ plan?: string; kind?: string; refunded?: boolean; message?: string }> {
     const headers = await authHeaders()
 
     const res = await fetch(`${FUNCTIONS_URL}/paystack-verify`, {
@@ -56,12 +98,30 @@ export const paystackService = {
   async getActiveSubscription() {
     const { data } = await supabase
       .from('subscriptions')
-      .select('id, plan, status, starts_at, ends_at, amount_naira')
+      .select('*')
       .eq('status', 'active')
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle()
 
-    return data
+    return data as ActiveSubscription | null
+  },
+
+  /**
+   * Stop future billing. Access continues until `access_until` when paid time
+   * remains; null means the plan ended immediately.
+   */
+  async cancelSubscription(): Promise<{ access_until: string | null }> {
+    const headers = await authHeaders()
+
+    const res = await fetch(`${FUNCTIONS_URL}/paystack-cancel-subscription`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    })
+
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error ?? 'Could not cancel your subscription')
+    return { access_until: data.access_until ?? null }
   },
 }

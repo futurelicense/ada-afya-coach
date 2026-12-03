@@ -6,7 +6,8 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   // Deno edge functions have their own runtime/types — not part of the browser lint.
-  { ignores: ["dist", "supabase/functions/**", "*.config.ts", "*.config.js"] },
+  // The Expo Android wrapper in mobile/ is a separate React Native project.
+  { ignores: ["dist", "supabase/functions/**", "mobile/**", "*.config.ts", "*.config.js"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

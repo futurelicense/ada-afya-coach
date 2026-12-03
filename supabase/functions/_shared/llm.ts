@@ -67,8 +67,13 @@ async function callGroq(opts: GroqOpts): Promise<any> {
   })
 
   if (!res.ok) {
-    const text = await res.text()
-    throw Object.assign(new Error(`Groq API error ${res.status}: ${text}`), { status: res.status === 429 ? 429 : 502 })
+    // Keep provider detail in the function logs; callers return err.message to the browser.
+    const text = await res.text().catch(() => '')
+    console.error(`Groq API error ${res.status}: ${text}`)
+    throw Object.assign(
+      new Error(res.status === 429 ? 'The AI service is busy. Please try again shortly.' : 'The AI service is unavailable right now.'),
+      { status: res.status === 429 ? 429 : 502 },
+    )
   }
   return res.json()
 }
@@ -157,7 +162,8 @@ export function llmStream(
           }
         }
       } catch (err) {
-        if (!full) controller.enqueue(enc.encode(`\n[error] ${(err as Error).message}`))
+        console.error('llmStream failed:', (err as Error).message)
+        if (!full) controller.enqueue(enc.encode('\n[error] The AI service is unavailable right now.'))
       } finally {
         if (onDone && full.trim()) await onDone(full)
         controller.close()
@@ -220,7 +226,8 @@ export async function llmVision(params: {
     })
     if (!hfRes.ok) {
       const t = await hfRes.text().catch(() => '')
-      throw Object.assign(new Error(`HF vision fallback failed ${hfRes.status}: ${t}`), { status: 502 })
+      console.error(`HF vision fallback failed ${hfRes.status}: ${t}`)
+      throw Object.assign(new Error('Food scanning is unavailable right now.'), { status: 502 })
     }
     const hfJson = await hfRes.json()
     const text = hfJson.choices?.[0]?.message?.content?.trim()

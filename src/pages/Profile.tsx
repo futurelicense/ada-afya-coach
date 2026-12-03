@@ -10,7 +10,12 @@ import { GoalSetting } from "@/components/GoalSetting";
 import { ProgressExport } from "@/components/ProgressExport";
 import { ProgressPhotos } from "@/components/ProgressPhotos";
 import { ProgressPhotoComparison } from "@/components/ProgressPhotoComparison";
-import { User, Edit, Target, TrendingUp, Award, Calendar, Flame, Activity, Save, X, Bell, BellOff } from "lucide-react";
+import { User, Edit, Target, TrendingUp, Award, Calendar, Flame, Activity, Save, X, Bell, BellOff, CreditCard, Loader2 } from "lucide-react";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { paystackService, ActiveSubscription } from "@/lib/paystackService";
 import { useState, useEffect } from "react";
 import { userDataService, UserProfile, Goal } from "@/lib/userDataService";
 import { gamificationService } from "@/lib/gamificationService";
@@ -28,8 +33,37 @@ const Profile = () => {
   const [achievements, setAchievements] = useState<{ id: string; name: string; description: string; earned: boolean; date: string | null }[]>([]);
   const [weeklyData, setWeeklyData] = useState<Awaited<ReturnType<typeof userDataService.getWeeklyChartData>>>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [subscription, setSubscription] = useState<ActiveSubscription | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+
+  const formatDate = (iso: string | null) =>
+    iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : null;
+
+  const cancelSubscription = async () => {
+    setCancelling(true);
+    try {
+      const { access_until } = await paystackService.cancelSubscription();
+      const until = formatDate(access_until);
+      toast({
+        title: "Subscription cancelled",
+        description: until
+          ? `You won't be charged again. Your plan stays active until ${until}.`
+          : "You won't be charged again. You are now on the Free plan.",
+      });
+      setSubscription(await paystackService.getActiveSubscription());
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Could not cancel",
+        description: err instanceof Error ? err.message : "Please try again.",
+      });
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   useEffect(() => {
+    paystackService.getActiveSubscription().then(setSubscription).catch(() => setSubscription(null));
     userDataService.getProfile().then(p => { setProfile(p); setEditForm(p); });
     userDataService.getTotalStats().then(setTotalStats);
     userDataService.getWeeklyChartData().then(setWeeklyData);
@@ -344,6 +378,59 @@ const Profile = () => {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Subscription */}
+      {subscription && subscription.plan !== "free" && (
+        <Card className="shadow-card">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <CreditCard className="h-5 w-5 text-primary" />
+              Subscription
+            </CardTitle>
+            <CardDescription>Manage your WeFit plan</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium capitalize">{subscription.plan} plan</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {subscription.cancel_at_period_end
+                    ? `Cancelled. Active until ${formatDate(subscription.ends_at) ?? "the end of your billing period"}.`
+                    : subscription.ends_at
+                    ? `Current period ends ${formatDate(subscription.ends_at)}.`
+                    : "Active."}
+                </p>
+              </div>
+              {/* The flag is only present once migration 027 is applied; without
+                  it the cancel function cannot work, so the button stays hidden. */}
+              {subscription.cancel_at_period_end === false && (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button variant="outline" size="sm" className="shrink-0 gap-2" disabled={cancelling}>
+                      {cancelling && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Cancel plan
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Cancel your {subscription.plan} plan?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {subscription.ends_at && new Date(subscription.ends_at).getTime() > Date.now()
+                          ? `You won't be charged again. You keep your plan until ${formatDate(subscription.ends_at)}, then move to Free.`
+                          : "You won't be charged again and you will move to the Free plan now."}
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Keep plan</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => void cancelSubscription()}>Cancel plan</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Push notifications */}
       {"Notification" in window && (

@@ -9,6 +9,7 @@ import { Loader2, Layers, Users as UsersIcon, Crown, Inbox, Wallet, Store, Dumbb
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/hooks/use-toast";
 import { naira } from "@/lib/marketplaceService";
+import { paystackService, OwedRefund } from "@/lib/paystackService";
 import { EmptyState } from "@/components/EmptyState";
 import { RolePageHeader, RoleStatGrid } from "@/components/RoleWorkspace";
 import type { UserRole } from "@/lib/userDataService";
@@ -241,6 +242,83 @@ function Challenges() {
   );
 }
 
+/* ── Refunds owed ─────────────────────────────────────── */
+const REFUND_KIND_LABEL: Record<string, string> = {
+  meal_order: "Meal order", trainer_booking: "Trainer session", partnership: "Partnership",
+};
+function Refunds() {
+  const { toast } = useToast();
+  const [rows, setRows] = useState<OwedRefund[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await paystackService.processRefunds(true);
+      setRows(result.owed);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load refunds");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      const result = await paystackService.processRefunds(false);
+      setRows(result.owed);
+      if (result.failed.length) {
+        toast({
+          variant: "destructive",
+          title: `${result.failed.length} refund${result.failed.length === 1 ? "" : "s"} still failing`,
+          description: result.failed[0].error,
+        });
+      } else {
+        toast({ title: `${result.refunded} refund${result.refunded === 1 ? "" : "s"} sent` });
+      }
+    } catch (err) {
+      toast({ variant: "destructive", title: err instanceof Error ? err.message : "Could not send refunds" });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  if (loading) return <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin" /></div>;
+  if (loadError) return <EmptyState icon={Wallet} title="Could not load refunds" description={loadError} />;
+  if (rows.length === 0) return <EmptyState icon={Wallet} title="No refunds owed" description="Payments that could not be fulfilled and are still waiting on a refund will show up here." />;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          {rows.length} refund{rows.length === 1 ? "" : "s"} owed · {naira(rows.reduce((s, r) => s + r.amount_naira, 0))}
+        </p>
+        <Button size="sm" onClick={() => void retry()} disabled={retrying} className="gap-2">
+          {retrying && <Loader2 className="h-4 w-4 animate-spin" />}
+          Send refunds now
+        </Button>
+      </div>
+      <ul className="space-y-2">
+        {rows.map((r) => (
+          <li key={`${r.kind}-${r.id}`} className="flex flex-wrap items-center justify-between gap-2 border rounded-lg p-3">
+            <div className="min-w-0">
+              <p className="font-medium text-sm">{REFUND_KIND_LABEL[r.kind] ?? r.kind} · {naira(r.amount_naira)}</p>
+              <p className="text-xs text-muted-foreground break-all">
+                Ref {r.reference} · owed since {new Date(r.requested_at).toLocaleString()}
+              </p>
+            </div>
+            <Badge variant="outline">refund pending</Badge>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /* ── Page ─────────────────────────────────────────────── */
 const AdminDashboard = () => (
   <div className="space-y-6 animate-fade-in">
@@ -252,12 +330,14 @@ const AdminDashboard = () => (
         <TabsTrigger value="listings">Listings</TabsTrigger>
         <TabsTrigger value="users">Users</TabsTrigger>
         <TabsTrigger value="challenges">Challenges</TabsTrigger>
+        <TabsTrigger value="refunds">Refunds</TabsTrigger>
       </TabsList>
       <TabsContent value="overview"><Overview /></TabsContent>
       <TabsContent value="inquiries"><Inquiries /></TabsContent>
       <TabsContent value="listings"><Listings /></TabsContent>
       <TabsContent value="users"><Users /></TabsContent>
       <TabsContent value="challenges"><Challenges /></TabsContent>
+      <TabsContent value="refunds"><Refunds /></TabsContent>
     </Tabs>
   </div>
 );

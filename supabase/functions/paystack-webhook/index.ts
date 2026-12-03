@@ -1,7 +1,40 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { corsHeaders } from '../_shared/cors.ts'
+import { refundIfRequired } from '../_shared/refund.ts'
 
 const PAYSTACK_SECRET = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
+
+const PLAN_CODES: Record<string, string> = {
+  pro:   Deno.env.get('PAYSTACK_PLAN_CODE_PRO')   ?? '',
+  elite: Deno.env.get('PAYSTACK_PLAN_CODE_ELITE') ?? '',
+}
+const PLAN_AMOUNTS_KOBO: Record<string, number> = { pro: 250_000, elite: 500_000 }
+
+function planFromCode(code: unknown): 'pro' | 'elite' | null {
+  if (typeof code !== 'string' || !code) return null
+  if (code === PLAN_CODES.pro) return 'pro'
+  if (code === PLAN_CODES.elite) return 'elite'
+  return null
+}
+
+// Renewal and subscription events carry no transaction metadata, so the member
+// is resolved from the Paystack customer code stored with their first charge.
+async function latestSubscriptionBy(
+  supabase: any,
+  column: 'paystack_customer_code' | 'paystack_subscription_code',
+  value: unknown,
+): Promise<{ user_id: string; plan: string; paystack_subscription_code: string | null } | null> {
+  if (typeof value !== 'string' || !value) return null
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .select('user_id, plan, paystack_subscription_code')
+    .eq(column, value)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) throw error
+  return data ?? null
+}
 
 async function verifySignature(req: Request, body: string): Promise<boolean> {
   const sig = req.headers.get('x-paystack-signature') ?? ''
@@ -109,7 +142,40 @@ Deno.serve(async (req: Request) => {
           break
         }
 
-        if (userId && kind && ['meal_order','trainer_booking','gym_membership','partnership'].includes(kind)) {
+        if (!kind) {
+          // No metadata: a recurring charge raised by Paystack for a plan.
+          const renewPlan = planFromCode(data.plan?.plan_code)
+          const customerCode = data.customer?.customer_code
+          if (!renewPlan || !customerCode) {
+            // Not a charge this app created; acknowledge so Paystack stops retrying.
+            console.warn('Ignoring charge.success without metadata or a known plan', data.reference)
+            break
+          }
+          if (Number(data.amount) !== PLAN_AMOUNTS_KOBO[renewPlan]) {
+            throw new Error('Subscription renewal amount mismatch')
+          }
+          const subscriber = await latestSubscriptionBy(supabase, 'paystack_customer_code', customerCode)
+          // Fail so Paystack retries: the first charge may not be recorded yet.
+          if (!subscriber) throw new Error('No subscriber matches this renewal')
+
+          // Monthly cycle plus two days of grace so access never lapses
+          // between the period end and the next renewal charge.
+          const endsAt = new Date()
+          endsAt.setDate(endsAt.getDate() + 32)
+          const { error } = await supabase.rpc('upsert_subscription', {
+            p_user_id:                    subscriber.user_id,
+            p_plan:                       renewPlan,
+            p_paystack_reference:         data.reference,
+            p_paystack_customer_code:     customerCode,
+            p_paystack_subscription_code: subscriber.paystack_subscription_code,
+            p_amount_naira:               Math.round(data.amount / 100),
+            p_ends_at:                    endsAt.toISOString(),
+          })
+          if (error) throw error
+          break
+        }
+
+        if (userId && kind &&['meal_order','trainer_booking','gym_membership','partnership'].includes(kind)) {
           const expectedNaira = await expectedMarketplaceAmount(
             supabase,
             kind,
@@ -118,13 +184,16 @@ Deno.serve(async (req: Request) => {
             data.reference,
           )
           if (Number(data.amount) !== expectedNaira * 100) throw new Error('Payment amount mismatch')
-          const { error } = await supabase.rpc('fulfill_marketplace_payment', {
+          const { data: fulfilment, error } = await supabase.rpc('fulfill_marketplace_payment', {
             p_kind: kind,
             p_reference: data.reference,
             p_user_id: userId,
           })
           if (error) throw error
-          await notifyOwner(supabase, kind, data.reference)
+          // Sold out or slot taken before the payment landed: refund, and do
+          // not tell the business about an order it will never receive.
+          const refunded = await refundIfRequired(supabase, kind, data.reference, fulfilment)
+          if (!refunded) await notifyOwner(supabase, kind, data.reference)
         } else {
           throw new Error('Invalid marketplace payment metadata')
         }
@@ -132,36 +201,54 @@ Deno.serve(async (req: Request) => {
       }
 
       case 'subscription.create': {
-        const userId = data.metadata?.user_id ?? data.customer?.metadata?.user_id
-        const plan   = data.metadata?.plan   ?? data.customer?.metadata?.plan
-        if (!userId || !['pro','elite'].includes(plan)) {
-          throw new Error('Invalid subscription metadata')
+        // The charge that opened this subscription was already applied by
+        // charge.success; here we only attach the subscription code (needed to
+        // match later disable / failed-payment events) and the real period end.
+        if (!planFromCode(data.plan?.plan_code) || !data.subscription_code) {
+          console.warn('Ignoring subscription.create for an unknown plan', data.subscription_code)
+          break
         }
+        const subscriber = await latestSubscriptionBy(supabase, 'paystack_customer_code', data.customer?.customer_code)
+        // Fail so Paystack retries once charge.success has stored the customer code.
+        if (!subscriber) throw new Error('Subscriber not recorded yet')
 
-        const { error } = await supabase.rpc('upsert_subscription', {
-          p_user_id:                    userId,
-          p_plan:                       plan,
-          p_paystack_reference:         data.most_recent_invoice?.transaction?.reference ?? '',
-          p_paystack_customer_code:     data.customer?.customer_code ?? null,
-          p_paystack_subscription_code: data.subscription_code ?? null,
-          p_amount_naira:               Math.round((data.amount ?? 0) / 100),
-          p_ends_at:                    data.next_payment_date ?? null,
-        })
+        const patch: Record<string, unknown> = {
+          paystack_subscription_code: data.subscription_code,
+          updated_at: new Date().toISOString(),
+        }
+        const next = data.next_payment_date ? new Date(data.next_payment_date) : null
+        if (next && !Number.isNaN(next.getTime())) {
+          // Two days of grace past the next charge date.
+          next.setDate(next.getDate() + 2)
+          patch.ends_at = next.toISOString()
+        }
+        const { error } = await supabase
+          .from('subscriptions')
+          .update(patch)
+          .eq('user_id', subscriber.user_id)
+          .eq('status', 'active')
         if (error) throw error
         break
       }
 
       case 'subscription.disable':
       case 'subscription.not_renew': {
-        // Look up user by paystack subscription code
-        const { data: sub, error: lookupError } = await supabase
+        const sub = await latestSubscriptionBy(supabase, 'paystack_subscription_code', data.subscription_code)
+        if (!sub) {
+          console.warn('No subscription matches', event.event, data.subscription_code)
+          break
+        }
+        // Billing has stopped. Paid time that remains is honoured: the row is
+        // flagged and expire_lapsed_subscriptions() ends it at the period end.
+        const { data: kept, error: flagError } = await supabase
           .from('subscriptions')
-          .select('user_id')
-          .eq('paystack_subscription_code', data.subscription_code)
-          .single()
-        if (lookupError) throw lookupError
-
-        if (sub?.user_id) {
+          .update({ cancel_at_period_end: true, updated_at: new Date().toISOString() })
+          .eq('user_id', sub.user_id)
+          .eq('status', 'active')
+          .gt('ends_at', new Date().toISOString())
+          .select('id')
+        if (flagError) throw flagError
+        if (!kept?.length) {
           const { error } = await supabase.rpc('cancel_subscription', { p_user_id: sub.user_id })
           if (error) throw error
         }
@@ -170,14 +257,13 @@ Deno.serve(async (req: Request) => {
 
       case 'invoice.payment_failed': {
         // Mark subscription as expired so user loses access on next check
-        const { data: sub, error: lookupError } = await supabase
-          .from('subscriptions')
-          .select('user_id')
-          .eq('paystack_subscription_code', data.subscription?.subscription_code)
-          .single()
-        if (lookupError) throw lookupError
+        const sub = await latestSubscriptionBy(supabase, 'paystack_subscription_code', data.subscription?.subscription_code)
+        if (!sub) {
+          console.warn('No subscription matches invoice.payment_failed', data.subscription?.subscription_code)
+          break
+        }
 
-        if (sub?.user_id) {
+        if (sub.user_id) {
           const { error: expireError } = await supabase
             .from('subscriptions')
             .update({ status: 'expired', updated_at: new Date().toISOString() })

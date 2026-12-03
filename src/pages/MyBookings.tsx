@@ -15,6 +15,7 @@ const STATUS_TONE: Record<string, "default" | "secondary" | "destructive" | "out
   pending: "outline", confirmed: "secondary", preparing: "secondary", ready: "secondary",
   delivered: "default", completed: "default", active: "default", paid: "secondary",
   accepted: "default", cancelled: "destructive", declined: "destructive", expired: "destructive",
+  refunded: "outline", "refund pending": "outline",
 };
 
 function StatusBadge({ status }: { status: string }) {

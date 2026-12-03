@@ -9,19 +9,27 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { userId, profile, supabase } = await requireAuth(req)
+
+    // Validate before consuming quota so a rejected request costs nothing.
+    const { message, sessionId, context } = await req.json()
+    if (typeof message !== 'string' || !message.trim()) {
+      throw Object.assign(new Error('Empty message'), { status: 400 })
+    }
+    if (message.length > 4000) {
+      throw Object.assign(new Error('Message is too long (max 4000 characters)'), { status: 400 })
+    }
     await checkAndIncrementUsage(supabase, userId, 'chat')
 
-    const { message, sessionId, context } = await req.json()
-    if (!message?.trim()) throw new Error('Empty message')
-
-    // Load last 10 messages from this session for conversation memory
-    const { data: history } = await supabase
+    // Load the most recent 10 messages from this session, then restore
+    // chronological order for the model.
+    const { data: recent } = await supabase
       .from('ai_conversations')
       .select('role, content')
       .eq('user_id', userId)
       .eq('session_id', sessionId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(10)
+    const history = (recent ?? []).slice().reverse()
 
     const userContext = `CURRENT USER CONTEXT:
 Name: ${profile.name ?? 'User'}

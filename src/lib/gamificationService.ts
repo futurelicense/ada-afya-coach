@@ -65,7 +65,10 @@ function buildBadges(earned: EarnedBadgeEntry[]): Badge[] {
 }
 
 function rowToData(row: any): UserGamification {
-  const earned: EarnedBadgeEntry[] = row?.earned_badges ?? [];
+  // Older rows may hold a non-array value here; treat anything else as empty.
+  const earned: EarnedBadgeEntry[] = Array.isArray(row?.earned_badges)
+    ? row.earned_badges.filter((e: any) => e && typeof e.id === 'string')
+    : [];
   return {
     points: row?.points ?? 0,
     level: row?.level ?? 1,
@@ -113,7 +116,11 @@ class GamificationService {
     ]);
 
     const dates = (sessions ?? []).map(row => row.date as string);
-    const score = scoreFromWorkouts(dates.length, dates);
+    const workoutScore = scoreFromWorkouts(dates.length, dates);
+    // Challenge rewards are awarded by the server on top of workout points.
+    const bonus = Math.max(0, Number(data?.bonus_points) || 0);
+    const points = workoutScore.points + bonus;
+    const score = { ...workoutScore, points, level: Math.floor(points / 1000) + 1 };
     const base = data ? rowToData(data) : emptyData();
     const reconciled: UserGamification = {
       ...base,
@@ -129,161 +136,9 @@ class GamificationService {
       }),
     };
 
-    const storedDiffers = !data
-      || data.points !== score.points
-      || data.level !== score.level
-      || data.current_streak !== score.currentStreak
-      || data.longest_streak !== score.longestStreak;
-    if (storedDiffers) {
-      const patch = {
-        user_id: userId,
-        points: score.points,
-        level: score.level,
-        current_streak: score.currentStreak,
-        longest_streak: score.longestStreak,
-        updated_at: new Date().toISOString(),
-      };
-      const { error } = data
-        ? await supabase.from('gamification').update(patch).eq('user_id', userId)
-        : await supabase.from('gamification').insert(patch);
-      if (error) console.error('Could not store activity score', error.message);
-    }
-
+    // The stored row is maintained by database triggers (migration 027);
+    // clients only read it.
     return reconciled;
-  }
-
-  private async save(userId: string, data: UserGamification): Promise<void> {
-    const earned: EarnedBadgeEntry[] = data.badges
-      .filter(b => b.earned)
-      .map(b => ({ id: b.id, earnedAt: (b.earnedDate ?? new Date()).toISOString() }));
-
-    await supabase.from('gamification').upsert({
-      user_id: userId,
-      points: data.points,
-      level: data.level,
-      current_streak: data.currentStreak,
-      longest_streak: data.longestStreak,
-      last_active: data.lastActiveDate,
-      earned_badges: earned,
-    }, { onConflict: 'user_id' });
-  }
-
-  async addPoints(points: number): Promise<UserGamification> {
-    const userId = await currentUserId();
-    const data = await this.getData();
-    data.points += points;
-
-    const newLevel = Math.floor(data.points / 1000) + 1;
-    if (newLevel > data.level) {
-      data.level = newLevel;
-      this.checkLevelBadges(data);
-    }
-
-    if (userId) await this.save(userId, data);
-    return data;
-  }
-
-  async updateStreak(): Promise<UserGamification> {
-    const userId = await currentUserId();
-    const data = await this.getData();
-    const today = new Date().toISOString().split('T')[0];
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-
-    if (data.lastActiveDate === today) {
-      return data;
-    } else if (data.lastActiveDate === yesterday) {
-      data.currentStreak += 1;
-      data.longestStreak = Math.max(data.longestStreak, data.currentStreak);
-    } else {
-      data.currentStreak = 1;
-    }
-
-    data.lastActiveDate = today;
-    this.checkStreakBadges(data);
-    if (userId) await this.save(userId, data);
-    return data;
-  }
-
-  async checkWorkoutBadges(totalWorkouts: number): Promise<UserGamification> {
-    const userId = await currentUserId();
-    const data = await this.getData();
-    let updated = false;
-
-    data.badges = data.badges.map(badge => {
-      if (badge.category === 'workout' && !badge.earned && ['first_workout', 'workout_warrior', 'fitness_master'].includes(badge.id)) {
-        if (totalWorkouts >= badge.requirement) {
-          badge.earned = true;
-          badge.earnedDate = new Date();
-          updated = true;
-        }
-      }
-      return badge;
-    });
-
-    if (updated && userId) await this.save(userId, data);
-    return data;
-  }
-
-  async checkCalorieBadge(caloriesBurned: number): Promise<UserGamification> {
-    const userId = await currentUserId();
-    const data = await this.getData();
-    let updated = false;
-
-    data.badges = data.badges.map(badge => {
-      if (badge.id === 'burn_1000' && !badge.earned && caloriesBurned >= badge.requirement) {
-        badge.earned = true;
-        badge.earnedDate = new Date();
-        updated = true;
-      }
-      return badge;
-    });
-
-    if (updated && userId) await this.save(userId, data);
-    return data;
-  }
-
-  async checkNutritionBadges(totalMeals: number): Promise<UserGamification> {
-    const userId = await currentUserId();
-    const data = await this.getData();
-    let updated = false;
-
-    data.badges = data.badges.map(badge => {
-      if (badge.category === 'nutrition' && !badge.earned) {
-        if (badge.id === 'first_meal' && totalMeals >= 1) {
-          badge.earned = true;
-          badge.earnedDate = new Date();
-          updated = true;
-        }
-      }
-      return badge;
-    });
-
-    if (updated && userId) await this.save(userId, data);
-    return data;
-  }
-
-  private checkStreakBadges(data: UserGamification): void {
-    data.badges = data.badges.map(badge => {
-      if (badge.category === 'streak' && !badge.earned) {
-        if (data.currentStreak >= badge.requirement) {
-          badge.earned = true;
-          badge.earnedDate = new Date();
-        }
-      }
-      return badge;
-    });
-  }
-
-  private checkLevelBadges(data: UserGamification): void {
-    data.badges = data.badges.map(badge => {
-      if (['level_5', 'level_10'].includes(badge.id) && !badge.earned) {
-        if (data.level >= badge.requirement) {
-          badge.earned = true;
-          badge.earnedDate = new Date();
-        }
-      }
-      return badge;
-    });
   }
 
   getEarnedBadges(data: UserGamification): Badge[] {

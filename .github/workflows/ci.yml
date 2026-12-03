@@ -17,7 +17,8 @@ jobs:
       # npm install (not ci) — the committed lockfile predates a dependency bump
       # and newer npm is strict about the mismatch.
       - run: npm install --no-audit --no-fund
-      - run: npx tsc --noEmit
+      # The root tsconfig has "files": [] — point tsc at the app project or it checks nothing.
+      - run: npx tsc --noEmit -p tsconfig.app.json
       - run: npm run lint
       - run: npm test
       - run: npm run build

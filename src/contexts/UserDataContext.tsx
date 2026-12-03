@@ -45,7 +45,7 @@ export function UserDataProvider({ children }: { children: ReactNode }) {
     if (profileResult.ok) {
       setProfile(profileResult.profile);
       setProfileError(null);
-    } else {
+    } else if (profileResult.ok === false) {
       setProfileError(profileResult.error);
     }
     setTodayWorkouts(workouts);

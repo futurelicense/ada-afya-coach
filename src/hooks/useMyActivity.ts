@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { displayStatus } from "@/lib/refundStatus";
 
 export interface MyOrder {
   id: string; status: string; total_naira: number; delivery_address: string | null;
@@ -36,26 +37,26 @@ export function useMyActivity(userId: string | undefined) {
     try {
       const [ordersRes, bookingsRes, membershipsRes, partnershipsRes] = await Promise.all([
         supabase.from("orders")
-          .select("id, status, total_naira, delivery_address, created_at, vendors(name)")
+          .select("*, vendors(name)")
           .eq("user_id", userId).order("created_at", { ascending: false }),
         supabase.from("bookings")
-          .select("id, status, session_type, scheduled_at, duration_minutes, amount_naira, created_at, public_trainers(name)")
+          .select("*, public_trainers(name)")
           .eq("user_id", userId).order("scheduled_at", { ascending: false }),
         supabase.from("gym_memberships")
           .select("id, status, plan_name, amount_naira, months, starts_at, ends_at, created_at, gyms(name)")
           .eq("user_id", userId).order("created_at", { ascending: false }),
         supabase.from("influencer_partnerships")
-          .select("id, status, amount_naira, notes, created_at, influencers(name)")
+          .select("*, influencers(name)")
           .eq("brand_user_id", userId).order("created_at", { ascending: false }),
       ]);
 
       setOrders((ordersRes.data ?? []).map((o) => ({
-        id: o.id, status: o.status, total_naira: o.total_naira,
+        id: o.id, status: displayStatus(o), total_naira: o.total_naira,
         delivery_address: o.delivery_address, created_at: o.created_at,
         vendor_name: relName(o.vendors, "Vendor"),
       })));
       setBookings((bookingsRes.data ?? []).map((b) => ({
-        id: b.id, status: b.status, session_type: b.session_type, scheduled_at: b.scheduled_at,
+        id: b.id, status: displayStatus(b), session_type: b.session_type, scheduled_at: b.scheduled_at,
         duration_minutes: b.duration_minutes, amount_naira: b.amount_naira, created_at: b.created_at,
         trainer_name: relName(b.public_trainers, "Trainer"),
       })));
@@ -65,7 +66,7 @@ export function useMyActivity(userId: string | undefined) {
         gym_name: relName(m.gyms, "Gym"),
       })));
       setPartnerships((partnershipsRes.data ?? []).map((p) => ({
-        id: p.id, status: p.status, amount_naira: p.amount_naira, notes: p.notes, created_at: p.created_at,
+        id: p.id, status: displayStatus(p), amount_naira: p.amount_naira, notes: p.notes, created_at: p.created_at,
         influencer_name: relName(p.influencers, "Influencer"),
       })));
     } finally {

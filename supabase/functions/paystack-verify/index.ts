@@ -1,5 +1,6 @@
 import { corsHeaders } from '../_shared/cors.ts'
 import { requireAuth } from '../_shared/auth.ts'
+import { refundIfRequired, REFUND_MESSAGES } from '../_shared/refund.ts'
 
 const PAYSTACK_SECRET = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
 
@@ -11,9 +12,11 @@ Deno.serve(async (req: Request) => {
 
     const { userId, supabase } = await requireAuth(req)
     const { reference } = await req.json()
-    if (!reference) throw new Error('No payment reference provided')
+    if (typeof reference !== 'string' || !reference.trim()) {
+      throw Object.assign(new Error('No payment reference provided'), { status: 400 })
+    }
 
-    const res = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
+    const res = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
       headers: { Authorization: `Bearer ${PAYSTACK_SECRET}` },
     })
 
@@ -52,6 +55,8 @@ Deno.serve(async (req: Request) => {
         p_user_id:          userId,
         p_plan:             plan,
         p_paystack_reference: reference,
+        // Stored so the webhook can match later renewal events to this member.
+        p_paystack_customer_code: txn.customer?.customer_code ?? null,
         p_amount_naira:     Math.round(txn.amount / 100),
         p_ends_at:          endsAt.toISOString(),
       })
@@ -77,12 +82,24 @@ Deno.serve(async (req: Request) => {
       throw Object.assign(new Error('Payment amount mismatch'), { status: 400 })
     }
 
-    const { error } = await supabase.rpc('fulfill_marketplace_payment', {
+    const { data: fulfilment, error } = await supabase.rpc('fulfill_marketplace_payment', {
       p_kind: kind,
       p_reference: reference,
       p_user_id: userId,
     })
     if (error) throw error
+
+    // The item sold out or the slot was taken before this payment landed.
+    if (await refundIfRequired(supabase, kind, reference, fulfilment)) {
+      return new Response(JSON.stringify({
+        success: false,
+        kind,
+        refunded: true,
+        message: REFUND_MESSAGES[kind] ?? 'Your payment is being refunded.',
+      }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
 
     return new Response(JSON.stringify({ success: true, kind }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { displayStatus } from "@/lib/refundStatus";
 import { supabase } from "@/lib/supabase";
 import { toast } from "@/hooks/use-toast";
 
@@ -83,7 +84,7 @@ export function useBusinessStats(kind: BusinessKind, userId: string | undefined)
           id: o.id,
           label: Array.isArray(o.items) ? o.items.map((i: { name: string }) => i.name).join(", ") : "Order",
           amount: o.total_naira ?? 0,
-          status: o.status,
+          status: displayStatus(o),
           when: o.created_at,
         })));
       } else if (kind === "trainer") {
@@ -102,7 +103,7 @@ export function useBusinessStats(kind: BusinessKind, userId: string | undefined)
           id: b.id,
           label: `${b.session_type} · ${new Date(b.scheduled_at).toLocaleString()}`,
           amount: b.amount_naira ?? 0,
-          status: b.status,
+          status: displayStatus(b),
           when: b.created_at,
         })));
       } else if (kind === "gym") {
@@ -141,7 +142,7 @@ export function useBusinessStats(kind: BusinessKind, userId: string | undefined)
           id: p.id,
           label: "Partnership",
           amount: p.amount_naira ?? 0,
-          status: p.status,
+          status: displayStatus(p),
           when: p.created_at,
         })));
       }

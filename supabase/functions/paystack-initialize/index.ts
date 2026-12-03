@@ -118,6 +118,17 @@ async function removePendingRecord({ client, kind, id, userId }: { client: any; 
   await client.from(table).delete().eq('id', id).eq(owner, userId).eq('status', 'pending').is('paystack_reference', null)
 }
 
+// The checkout RPCs raise "<CODE>: member-facing message" when stock or a slot
+// is gone. Surface that message as a 409; pass any other error through.
+function rpcConflict(error: any, code: string): Error {
+  const message = String(error?.message ?? '')
+  const prefix = `${code}: `
+  if (message.startsWith(prefix)) {
+    return Object.assign(new Error(message.slice(prefix.length)), { status: 409 })
+  }
+  return error
+}
+
 async function prepareMarketplace(supabase: any, userId: string, kind: MarketplaceKind, body: any) {
   if (kind === 'meal_order') {
     const { data: vendor, error } = await supabase
@@ -172,19 +183,21 @@ async function prepareMarketplace(supabase: any, userId: string, kind: Marketpla
       throw new Error(`Minimum order is ₦${vendor.min_order_naira}`)
     }
     if (total <= 0 || total > 5_000_000) throw new Error('Invalid amount')
-    const { data: row, error: ins } = await supabase.from('orders').insert({
-      user_id: userId,
-      vendor_id: vendor.id,
-      items,
-      subtotal_naira: subtotal,
-      delivery_fee_naira: delivery,
-      total_naira: total,
-      status: 'pending',
-      delivery_address: body.address ?? '',
-      notes: body.phone ?? '',
-    }).select('id').single()
-    if (ins) throw ins
-    return { amountKobo: total * 100, listingId: vendor.id, recordId: row.id }
+    // The RPC locks the menu rows, counts stock held by other open checkouts,
+    // and inserts the pending order in one transaction.
+    const { data: orderId, error: ins } = await supabase.rpc('create_meal_order', {
+      p_user_id: userId,
+      p_vendor_id: vendor.id,
+      p_items: items,
+      p_subtotal: subtotal,
+      p_delivery: delivery,
+      p_total: total,
+      p_address: typeof body.address === 'string' ? body.address : '',
+      p_notes: typeof body.phone === 'string' ? body.phone : '',
+    })
+    if (ins) throw rpcConflict(ins, 'OUT_OF_STOCK')
+    if (!orderId) throw new Error('Could not create the order')
+    return { amountKobo: total * 100, listingId: vendor.id, recordId: orderId as string }
   }
 
   if (kind === 'trainer_booking') {
@@ -215,22 +228,25 @@ async function prepareMarketplace(supabase: any, userId: string, kind: Marketpla
       const ok = slots.some((s: any) => s.weekday === weekday && mins >= s.start_min && mins < s.end_min)
       if (!ok) throw new Error('That time is outside the trainer’s available hours')
     }
-    const { data: row, error: ins } = await supabase.from('bookings').insert({
-      user_id: userId,
-      trainer_id: trainer.id,
-      session_type: body.inPerson ? 'in-person' : 'online',
-      scheduled_at: scheduled.toISOString(),
-      duration_minutes: 60 * sessions,
-      amount_naira: amount,
-      status: 'pending',
-      notes: body.notes ?? '',
-    }).select('id').single()
-    if (ins) throw ins
-    return { amountKobo: amount * 100, listingId: trainer.id, recordId: row.id }
+
+    // The RPC takes a per-trainer lock, refuses a slot that is paid for or held
+    // by another member's open checkout, and inserts the pending booking.
+    const { data: bookingId, error: ins } = await supabase.rpc('create_trainer_booking', {
+      p_user_id: userId,
+      p_trainer_id: trainer.id,
+      p_session_type: body.inPerson ? 'in-person' : 'online',
+      p_scheduled_at: scheduled.toISOString(),
+      p_duration: 60 * sessions,
+      p_amount: amount,
+      p_notes: typeof body.notes === 'string' ? body.notes : '',
+    })
+    if (ins) throw rpcConflict(ins, 'SLOT_TAKEN')
+    if (!bookingId) throw new Error('Could not create the booking')
+    return { amountKobo: amount * 100, listingId: trainer.id, recordId: bookingId as string }
   }
 
   if (kind === 'gym_membership') {
-    const { data: gym, error } = await supabase.from('gyms').select('id, membership_plans').eq('id', body.listingId).single()
+    const { data: gym, error } = await supabase.from('gyms').select('id, membership_plans').eq('id', body.listingId).eq('published', true).single()
     if (error || !gym) throw new Error('Gym not found')
     const plans: Array<{ id: string; name: string; amount_naira: number; months: number }> =
       Array.isArray(gym.membership_plans) && gym.membership_plans.length
@@ -240,9 +256,12 @@ async function prepareMarketplace(supabase: any, userId: string, kind: Marketpla
             { id: 'quarterly', name: 'Quarterly', amount_naira: 65000, months: 3 },
             { id: 'yearly', name: 'Yearly', amount_naira: 240000, months: 12 },
           ]
-    const plan = plans.find(p => p.id === body.planId) ?? plans[0]
+    // Only default to the first plan when the client named none; a named plan
+    // that no longer exists must not silently charge for a different one.
+    const plan = body.planId ? plans.find(p => p.id === body.planId) : plans[0]
+    if (!plan) throw Object.assign(new Error('That membership plan is no longer available'), { status: 400 })
     const amount = Number(plan.amount_naira)
-    if (amount <= 0) throw new Error('Invalid plan')
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 5_000_000) throw new Error('Invalid plan')
     const { data: row, error: ins } = await supabase.from('gym_memberships').insert({
       user_id: userId,
       gym_id: gym.id,

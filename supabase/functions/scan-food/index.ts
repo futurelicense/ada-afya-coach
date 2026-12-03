@@ -39,10 +39,17 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { userId, profile, supabase } = await requireAuth(req)
-    await checkAndIncrementUsage(supabase, userId, 'scan')
 
+    // Validate before consuming quota so a rejected request costs nothing.
     const { imageBase64, mediaType = 'image/jpeg' } = await req.json()
-    if (!imageBase64) throw new Error('No image data provided')
+    if (typeof imageBase64 !== 'string' || !imageBase64) {
+      throw Object.assign(new Error('No image data provided'), { status: 400 })
+    }
+    // ~6 MB of image data once base64-decoded.
+    if (imageBase64.length > 8_000_000) {
+      throw Object.assign(new Error('Image is too large (max 6 MB)'), { status: 413 })
+    }
+    await checkAndIncrementUsage(supabase, userId, 'scan')
 
     const validTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
     const safeMediaType = validTypes.includes(mediaType) ? mediaType : 'image/jpeg'

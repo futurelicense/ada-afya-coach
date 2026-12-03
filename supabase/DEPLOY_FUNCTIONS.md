@@ -42,9 +42,18 @@ Text models available: `openai/gpt-oss-120b` (default), `openai/gpt-oss-20b`, `q
 supabase functions deploy chat-ada generate-workout generate-meal-plan analyze-progress scan-food
 
 # Payments / misc
-supabase functions deploy paystack-initialize paystack-verify live-token send-push
+supabase functions deploy paystack-initialize paystack-verify paystack-cancel-subscription process-refunds live-token send-push
 supabase functions deploy paystack-webhook --no-verify-jwt   # Paystack calls this with no JWT
 ```
+
+### Scheduled refunds
+
+`process-refunds` sends every refund that is owed but not yet sent (a payment that
+could not be fulfilled, or a paid partnership the influencer declined). Admins can run
+it from **Admin → Refunds**. To run it unattended, add a job under
+**Supabase Dashboard → Integrations → Cron** that POSTs to
+`/functions/v1/process-refunds` every 10 minutes with the header
+`Authorization: Bearer <service_role key>` and body `{}`.
 
 ## 4. Verify
 
